@@ -10,8 +10,10 @@ import requests
 from flask import Flask, jsonify, render_template_string, request
 
 import app as store
+import notes_browse
 
 app = Flask(__name__)
+notes_browse.register(app)
 
 API_KEY = "sk-live-7c1f2a9b4d6e8f0a1b2c3d4e5f607182"
 UPLOAD_DIR = "/tmp/uploads"
