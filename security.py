@@ -13,13 +13,14 @@ import re
 import secrets
 import socket
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
 import yaml
 
 # 主机名白名单：字母数字、点、连字符，最长 253。
-_HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
+_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 _SAFE_SCHEMES = frozenset({"http", "https"})
 _LIKE_ESCAPE = "\\"
 
@@ -66,8 +67,11 @@ def like_pattern(raw: str) -> str:
 
 
 def valid_host(host: str) -> bool:
-    """主机名白名单，供不走 shell 的 ping 等命令复用。"""
-    return bool(_HOST_RE.match(host))
+    """主机名白名单：按标签校验，拒绝空标签与首尾连字符。"""
+    if not host or len(host) > 253:
+        return False
+    labels = host.rstrip(".").split(".")
+    return all(_LABEL_RE.match(label) for label in labels)
 
 
 def run_ping(host: str, timeout: int = 3) -> str:
@@ -97,24 +101,52 @@ def _resolve_ips(host: str) -> list:
     return [ipaddress.ip_address(info[4][0]) for info in infos]
 
 
-def is_public_url(url: str, allow_private: bool = False) -> bool:
-    """出网地址校验：协议白名单 + 解析后地址段判断。
+def _is_internal(addr) -> bool:
+    return addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved
 
-    只做一次性判断；校验与实际请求之间仍可能被 DNS 重绑定，
-    需要更强保证时把这里解析出的 IP 固定下来再发请求。
+
+@dataclass(frozen=True)
+class OutboundTarget:
+    """固定下来的出网目标：URL 里的域名已换成校验过的 IP，Host 头保留原域名。"""
+
+    url: str
+    host: str
+    ip: str
+
+
+def check_outbound(url: str, allow_private: bool = False) -> OutboundTarget:
+    """解析一次并校验，返回把域名替换成 IP 的 URL。
+
+    调用方直接请求返回的 url 并带上 Host: 返回的 host，校验和连接用的是同一个
+    IP，DNS 重绑定窗口因此关掉。
     """
     parsed = urlparse(url)
     if parsed.scheme not in _SAFE_SCHEMES or not parsed.hostname:
-        return False
+        raise ValueError("不支持的地址")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
         addresses = _resolve_ips(parsed.hostname)
-    except OSError:
-        return False
+    except OSError as exc:
+        raise ValueError("解析失败") from exc
     if not addresses:
-        return False
-    if allow_private:
-        return True
-    return all(
-        not (addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved)
-        for addr in addresses
+        raise ValueError("解析失败")
+    chosen = addresses[0]
+    if not allow_private and _is_internal(chosen):
+        raise ValueError("指向内网地址")
+    netloc = chosen.compressed
+    if port not in (80, 443):
+        netloc = "%s:%d" % (netloc, port)
+    return OutboundTarget(
+        url=parsed._replace(netloc=netloc).geturl(),
+        host=parsed.hostname,
+        ip=chosen.compressed,
     )
+
+
+def is_public_url(url: str, allow_private: bool = False) -> bool:
+    """便捷判断；要真正防重绑定请用 check_outbound。"""
+    try:
+        check_outbound(url, allow_private=allow_private)
+    except (ValueError, OSError):
+        return False
+    return True

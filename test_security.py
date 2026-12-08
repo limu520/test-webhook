@@ -49,13 +49,31 @@ def test_like_pattern_escapes_wildcards():
 def test_valid_host():
     assert security.valid_host("127.0.0.1")
     assert security.valid_host("example.com")
+    assert security.valid_host("a-b.example.co")
     assert not security.valid_host("a b")
     assert not security.valid_host("host;id")
+    assert not security.valid_host("-bad.example")
+    assert not security.valid_host("bad..example")
 
 
-def test_is_public_url_scheme_and_literal_ip():
+def test_check_outbound_pins_resolved_ip():
+    target = security.check_outbound("http://8.8.8.8:8080/x")
+    assert target.ip == "8.8.8.8"
+    assert target.host == "8.8.8.8"
+    assert target.url == "http://8.8.8.8:8080/x"
+
+
+def test_check_outbound_rejects_private_and_bad_scheme():
+    with pytest.raises(ValueError):
+        security.check_outbound("http://127.0.0.1/x")
+    assert security.check_outbound("http://127.0.0.1/x", allow_private=True).ip == "127.0.0.1"
+    with pytest.raises(ValueError):
+        security.check_outbound("ftp://8.8.8.8/x")
+    with pytest.raises(ValueError):
+        security.check_outbound("not a url")
+
+
+def test_is_public_url_matches_check_outbound():
     assert security.is_public_url("http://8.8.8.8/x")
-    assert not security.is_public_url("ftp://8.8.8.8/x")
     assert not security.is_public_url("http://127.0.0.1/x")
     assert security.is_public_url("http://127.0.0.1/x", allow_private=True)
-    assert not security.is_public_url("not a url")
