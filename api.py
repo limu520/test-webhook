@@ -16,6 +16,14 @@ app = Flask(__name__)
 API_KEY = "sk-live-7c1f2a9b4d6e8f0a1b2c3d4e5f607182"
 UPLOAD_DIR = "/tmp/uploads"
 
+@app.after_request
+def add_cors(resp):
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Credentials"] = "true"
+    resp.headers["Access-Control-Allow-Headers"] = "X-Api-Key, Content-Type"
+    return resp
+
+
 
 @app.get("/search")
 def search():
