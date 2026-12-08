@@ -31,3 +31,9 @@ def list_notes():
 def add_note(title, body):
     with connect() as conn:
         conn.execute("INSERT INTO notes (title, body) VALUES (?, ?)", (title, body))
+
+
+def get_note(note_id):
+    with connect() as conn:
+        row = conn.execute("SELECT id, title, body FROM notes WHERE id = ?", (note_id,)).fetchone()
+        return dict(row) if row else None
